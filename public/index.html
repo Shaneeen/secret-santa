@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Secret Santa HQ</title>
+    <link
+      rel="preconnect"
+      href="https://fonts.googleapis.com"
+    />
+    <link
+      rel="preconnect"
+      href="https://fonts.gstatic.com"
+      crossorigin
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <div class="page">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">Holiday ready · Mobile friendly</p>
+          <h1>Host your Secret Santa in minutes</h1>
+          <p class="lede">
+            Create a room, collect wishes, and let us scramble the matches. Everyone gets an email with
+            their match—good gift or funny gift, you choose.
+          </p>
+          <div class="cta-row">
+            <button id="scrollToHost" class="primary">Create a room</button>
+            <button id="scrollToJoin" class="ghost">Join a room</button>
+          </div>
+          <div class="badges">
+            <span>Fun and Annonymous</span>
+            <span>Wishlist + email</span>
+            <span>Special with Love</span>
+          </div>
+        </div>
+        <div class="card highlight hero-art">
+          <div>
+            <h3>Quick status</h3>
+            <div class="status-grid">
+              <div>
+                <p class="label">Room code</p>
+                <p id="heroRoomCode">—</p>
+              </div>
+              <div>
+                <p class="label">Participants</p>
+                <p id="heroCount">0</p>
+              </div>
+              <div>
+                <p class="label">Finalized</p>
+                <p id="heroFinalized">No</p>
+              </div>
+            </div>
+            <p class="hint">Load your room in the host panel to update these numbers.</p>
+          </div>
+          <svg class="tree-illustration" viewBox="0 0 320 200" aria-hidden="true">
+            <rect x="0" y="150" width="320" height="50" fill="#a7c957" opacity="0.3" />
+            <polygon points="90,150 40,150 65,110" fill="#386641" />
+            <polygon points="100,150 55,150 78,100" fill="#4a7a52" />
+            <rect x="72" y="150" width="12" height="16" fill="#bc4749" />
+            <polygon points="190,150 130,150 160,90" fill="#386641" />
+            <polygon points="200,150 140,150 170,95" fill="#4a7a52" />
+            <rect x="165" y="150" width="14" height="18" fill="#d08b8c" />
+            <polygon points="260,150 210,150 235,110" fill="#4a7a52" />
+            <rect x="230" y="150" width="10" height="14" fill="#bc4749" />
+            <circle cx="160" cy="80" r="4" fill="#f2e8cf" />
+            <circle cx="235" cy="105" r="4" fill="#f2e8cf" />
+            <circle cx="78" cy="104" r="4" fill="#f2e8cf" />
+          </svg>
+        </div>
+      </header>
+
+      <main>
+        <section class="grid">
+          <article class="card" id="hostCard">
+            <div class="card-head">
+              <p class="eyebrow">Hosts</p>
+              <h2>Create a room</h2>
+            </div>
+            <form id="createRoomForm" class="stack">
+              <label class="field">
+                <span>Host name</span>
+                <input type="text" name="hostName" placeholder="Mrs. Claus" />
+              </label>
+              <label class="field">
+                <span>Budget note (optional)</span>
+                <input type="text" name="budget" placeholder="$25 cap, handmade encouraged" />
+              </label>
+              <button type="submit" class="primary full">Generate room code</button>
+              <p class="hint">
+                Save the host token—we'll need it to shuffle and send the emails.
+              </p>
+            </form>
+            <div id="hostResult" class="result hidden">
+              <p class="label">Room code</p>
+              <p id="roomCodeDisplay" class="code"></p>
+              <p class="label">Host token</p>
+              <p id="hostTokenDisplay" class="token"></p>
+              <button class="ghost full" id="copyHostInfo">Copy code + token</button>
+            </div>
+          </article>
+
+          <article class="card" id="joinCard">
+            <div class="card-head">
+              <p class="eyebrow">Guests</p>
+              <h2>Join a room</h2>
+            </div>
+            <form id="joinRoomForm" class="stack">
+              <label class="field">
+                <span>Room code</span>
+                <input type="text" name="roomCode" placeholder="ABC123" required />
+              </label>
+              <label class="field">
+                <span>Your name</span>
+                <input type="text" name="name" placeholder="Frosty" required />
+              </label>
+              <label class="field">
+                <span>Email</span>
+                <input type="email" name="email" placeholder="you@example.com" required />
+              </label>
+              <label class="field">
+                <span>Wishlist</span>
+                <textarea name="wishlist" rows="3" placeholder="Cozy socks, coffee beans, puzzles"></textarea>
+              </label>
+              <label class="field slider">
+                <div class="slider-head">
+                  <span>Gift vibe <span class="info" data-tip="0% = classic/heartfelt, 100% = playful/chaotic">i</span></span>
+                  <span id="vibeValue">50%</span>
+                </div>
+                <input type="range" name="vibePercent" min="0" max="100" step="10" value="50" />
+                <div class="slider-labels">
+                  <span>Friendly/good</span>
+                  <span>Chaotic/retarded</span>
+                </div>
+              </label>
+              <button type="submit" class="primary full">Save my wishlist</button>
+            </form>
+            <p id="joinStatus" class="hint"></p>
+          </article>
+        </section>
+
+        <section class="card host-console" id="hostConsole">
+          <div class="card-head">
+            <p class="eyebrow">Host console</p>
+            <h2>Monitor & shuffle</h2>
+          </div>
+          <form id="loadRoomForm" class="inline">
+            <label class="field">
+              <span>Room code</span>
+              <input type="text" name="roomCode" placeholder="ABC123" required />
+            </label>
+            <label class="field">
+              <span>Host token</span>
+              <input type="text" name="hostToken" placeholder="keep this secret" required />
+            </label>
+            <button type="submit" class="ghost">Load</button>
+            <button type="button" id="finalizeBtn" class="primary">Shuffle + send emails</button>
+          </form>
+          <div id="consoleStatus" class="status"></div>
+          <div id="participantList" class="list"></div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
