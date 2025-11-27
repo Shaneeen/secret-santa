@@ -1,35 +1,15 @@
 const http = require('http');
-const fs = require('fs');
 const path = require('path');
 const { randomBytes } = require('crypto');
+const fs = require('fs');
+const { createClient } = require('@supabase/supabase-js');
 
-const DATA_DIR = path.join(__dirname, 'data');
-const DATA_FILE = path.join(DATA_DIR, 'rooms.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = process.env.PORT || 3000;
 
-function ensureDataStore() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  if (!fs.existsSync(DATA_FILE)) {
-    fs.writeFileSync(DATA_FILE, JSON.stringify({ rooms: {} }, null, 2));
-  }
-}
-
-function loadData() {
-  ensureDataStore();
-  try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Failed to read data file, resetting store', err);
-    return { rooms: {} };
-  }
-}
-
-function saveData(data) {
-  ensureDataStore();
-  fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2));
-}
+const SUPABASE_URL = process.env.SUPABASE_URL || 'https://gpdfyuvmvnzhojubgrsc.supabase.co';
+const SUPABASE_KEY = process.env.SUPABASE_KEY;
+const supabase = SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
@@ -39,6 +19,12 @@ function sendJson(res, statusCode, payload) {
     'Access-Control-Allow-Headers': 'Content-Type',
   });
   res.end(JSON.stringify(payload));
+}
+
+function ensureSupabaseConfigured(res) {
+  if (SUPABASE_KEY) return true;
+  sendJson(res, 500, { error: 'Server is missing SUPABASE_KEY environment variable' });
+  return false;
 }
 
 function parseBody(req) {
@@ -79,6 +65,107 @@ function shuffleAssignments(participants) {
   }
   // fallback: rotate list by one to guarantee no self-match
   return ids.slice(1).concat(ids[0]);
+}
+
+function normalizeRoom(rawRoom, participants = [], assignments = []) {
+  if (!rawRoom) return null;
+  return {
+    code: rawRoom.code,
+    hostToken: rawRoom.host_token,
+    createdAt: rawRoom.created_at,
+    finalized: rawRoom.finalized,
+    assignedAt: rawRoom.assigned_at,
+    details: rawRoom.details || {},
+    participants: participants.map((p) => ({
+      id: p.id,
+      name: p.name,
+      email: p.email,
+      wishlist: p.wishlist || '',
+      vibePercent: Number(p.vibe_percent || 0),
+      joinedAt: p.joined_at,
+    })),
+    assignments: assignments.map((a) => ({
+      id: a.id,
+      giverId: a.giver_id,
+      receiverId: a.receiver_id,
+    })),
+  };
+}
+
+async function fetchRoomWithDetails(roomCode) {
+  const { data: room, error } = await supabase.from('rooms').select('*').eq('code', roomCode).maybeSingle();
+  if (error) throw new Error(`Supabase rooms fetch failed: ${error.message}`);
+  if (!room) return null;
+
+  const { data: participants, error: participantsError } = await supabase
+    .from('participants')
+    .select('*')
+    .eq('room_code', roomCode)
+    .order('joined_at', { ascending: true });
+  if (participantsError) throw new Error(`Supabase participants fetch failed: ${participantsError.message}`);
+
+  const { data: assignments, error: assignmentsError } = await supabase
+    .from('assignments')
+    .select('*')
+    .eq('room_code', roomCode);
+  if (assignmentsError) throw new Error(`Supabase assignments fetch failed: ${assignmentsError.message}`);
+
+  return normalizeRoom(room, participants || [], assignments || []);
+}
+
+async function createRoomRecord({ hostName, budget }) {
+  const code = randomCode(6);
+  const hostToken = generateToken();
+  const now = new Date().toISOString();
+  const details = { hostName: hostName || 'Host', budget: budget || '' };
+
+  const { error } = await supabase.from('rooms').insert({
+    code,
+    host_token: hostToken,
+    created_at: now,
+    finalized: false,
+    assigned_at: null,
+    details,
+  });
+  if (error) throw new Error(`Supabase room insert failed: ${error.message}`);
+
+  return { code, hostToken };
+}
+
+async function addParticipantToRoom(roomCode, participant) {
+  const { error } = await supabase.from('participants').insert({
+    id: participant.id,
+    room_code: roomCode,
+    name: participant.name,
+    email: participant.email,
+    wishlist: participant.wishlist,
+    vibe_percent: participant.vibePercent,
+    joined_at: participant.joinedAt,
+  });
+  if (error) throw new Error(`Supabase participant insert failed: ${error.message}`);
+}
+
+async function saveAssignments(roomCode, assignments) {
+  // clear old assignments and save new ones
+  const deleteResult = await supabase.from('assignments').delete().eq('room_code', roomCode);
+  if (deleteResult.error) throw new Error(`Supabase assignment cleanup failed: ${deleteResult.error.message}`);
+
+  const rows = assignments.map((assignment) => ({
+    id: randomBytes(8).toString('hex'),
+    room_code: roomCode,
+    giver_id: assignment.giverId,
+    receiver_id: assignment.receiverId,
+  }));
+  const insertResult = await supabase.from('assignments').insert(rows);
+  if (insertResult.error) throw new Error(`Supabase assignment insert failed: ${insertResult.error.message}`);
+}
+
+async function markRoomFinalized(roomCode) {
+  const { error } = await supabase
+    .from('rooms')
+    .update({ finalized: true, assigned_at: new Date().toISOString() })
+    .eq('code', roomCode);
+  if (error) throw new Error(`Supabase room finalize failed: ${error.message}`);
 }
 
 async function sendMailgunEmail({ to, subject, text }) {
@@ -180,28 +267,13 @@ async function handleRequest(req, res) {
   }
 
   if (pathname.startsWith('/api/rooms')) {
-    const data = loadData();
+    if (!ensureSupabaseConfigured(res)) return;
     const parts = pathname.split('/').filter(Boolean); // [api, rooms, :code, participants?]
 
     if (req.method === 'POST' && pathname === '/api/rooms') {
       try {
         const body = await parseBody(req);
-        const code = randomCode(6);
-        const hostToken = generateToken();
-        const now = new Date().toISOString();
-        data.rooms[code] = {
-          code,
-          hostToken,
-          createdAt: now,
-          finalized: false,
-          participants: [],
-          assignments: [],
-          details: {
-            hostName: body.hostName || 'Host',
-            budget: body.budget || '',
-          },
-        };
-        saveData(data);
+        const { code, hostToken } = await createRoomRecord(body);
         sendJson(res, 201, { code, hostToken });
       } catch (err) {
         sendJson(res, 400, { error: err.message });
@@ -210,7 +282,14 @@ async function handleRequest(req, res) {
     }
 
     const roomCode = parts[2];
-    const room = data.rooms[roomCode];
+    let room;
+    try {
+      room = await fetchRoomWithDetails(roomCode);
+    } catch (err) {
+      console.error(err.message);
+      sendJson(res, 500, { error: 'Database error' });
+      return;
+    }
     if (!room) {
       sendJson(res, 404, { error: 'Room not found' });
       return;
@@ -238,9 +317,8 @@ async function handleRequest(req, res) {
           vibePercent: Number(body.vibePercent || 50),
           joinedAt: new Date().toISOString(),
         };
-        room.participants.push(participant);
-        saveData(data);
-        sendJson(res, 201, { participantCount: room.participants.length });
+        await addParticipantToRoom(roomCode, participant);
+        sendJson(res, 201, { participantCount: room.participants.length + 1 });
       } catch (err) {
         sendJson(res, 400, { error: err.message });
       }
@@ -260,15 +338,15 @@ async function handleRequest(req, res) {
         }
 
         const shuffled = shuffleAssignments(room.participants);
-        room.assignments = room.participants.map((giver, idx) => ({
+        const assignments = room.participants.map((giver, idx) => ({
           giverId: giver.id,
           receiverId: shuffled[idx],
         }));
-        room.finalized = true;
-        room.assignedAt = new Date().toISOString();
-        saveData(data);
 
-        const sendPromises = room.assignments.map(async ({ giverId, receiverId }) => {
+        await saveAssignments(roomCode, assignments);
+        await markRoomFinalized(roomCode);
+
+        const sendPromises = assignments.map(async ({ giverId, receiverId }) => {
           const giver = room.participants.find((p) => p.id === giverId);
           const receiver = room.participants.find((p) => p.id === receiverId);
           const budgetLine = room.details.budget ? `Budget: ${room.details.budget}\n` : '';
@@ -285,7 +363,7 @@ async function handleRequest(req, res) {
         });
 
         Promise.all(sendPromises).catch((err) => console.error('Email send error', err));
-        sendJson(res, 200, { assignments: room.assignments.length, finalized: true });
+        sendJson(res, 200, { assignments: assignments.length, finalized: true });
       } catch (err) {
         sendJson(res, 400, { error: err.message });
       }
