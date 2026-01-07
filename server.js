@@ -175,6 +175,8 @@ async function sendMailgunEmail({ to, subject, text }) {
   const apiKey = process.env.MAILGUN_API_KEY;
   const domain = process.env.MAILGUN_DOMAIN;
   const from = process.env.MAILGUN_FROM || 'Secret Santa <santa@example.com>';
+  const region = process.env.MAILGUN_REGION; // e.g. "eu"
+  const apiBase = process.env.MAILGUN_API_BASE || (region === 'eu' ? 'https://api.eu.mailgun.net' : 'https://api.mailgun.net');
 
   if (!apiKey || !domain) {
     console.warn('Mailgun not configured; skipping send for', to);
@@ -189,7 +191,7 @@ async function sendMailgunEmail({ to, subject, text }) {
     text,
   });
 
-  const response = await fetch(`https://api.mailgun.net/v3/${domain}/messages`, {
+  const response = await fetch(`${apiBase}/v3/${domain}/messages`, {
     method: 'POST',
     headers: {
       Authorization: `Basic ${auth}`,
@@ -261,6 +263,8 @@ function serveStatic(req, res) {
     res.end(content);
   });
 }
+
+
 
 async function handleRequest(req, res) {
   const { pathname, searchParams } = new URL(req.url, `http://${req.headers.host}`);
